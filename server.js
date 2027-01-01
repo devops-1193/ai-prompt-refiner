@@ -10,41 +10,39 @@ import { fileURLToPath } from "url";
 dotenv.config();
 
 const app = express();
-const port = process.env.PORT || 3000;
-
-// Resolve the public folder relative to this file
+const PORT = process.env.PORT || 3000;
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const publicPath = path.join(__dirname, "public");
+const publicFolder = path.join(__dirname, "public");
 
-// Security and middleware
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(express.json({ limit: "20kb" }));
 
+// Limit API requests
 app.use(
   "/api/",
   rateLimit({
-    windowMs: 60_000,
+    windowMs: 60 * 1000,
     limit: 15,
     standardHeaders: "draft-7",
     legacyHeaders: false
   })
 );
 
-// Serve frontend files
-app.use(express.static(publicPath));
-
-// Explicit homepage route
-app.get("/", (_req, res) => {
-  res.sendFile(path.join(publicPath, "index.html"));
-});
-
-// OpenAI client
 const client = process.env.OPENAI_API_KEY
   ? new OpenAI({ apiKey: process.env.OPENAI_API_KEY })
   : null;
 
-// AI prompt refinement endpoint
+// Health check
+app.get("/api/health", (req, res) => {
+  res.json({
+    ok: true,
+    aiConfigured: Boolean(client),
+    app: "AI Prompt Refiner"
+  });
+});
+
+// AI prompt refinement
 app.post("/api/refine", async (req, res) => {
   try {
     if (!client) {
@@ -75,41 +73,46 @@ app.post("/api/refine", async (req, res) => {
       });
     }
 
-    const safeOption = (value, fallback) =>
-      typeof value === "string" ? value.slice(0, 100) : fallback;
-
-    const selectedType = safeOption(type, "General");
-    const selectedStyle = safeOption(style, "Choose automatically");
-    const selectedLanguage = safeOption(language, "Same as my idea");
-    const selectedFormat = safeOption(format, "Choose automatically");
-    const selectedPlatform = safeOption(platform, "Universal prompt");
-    const selectedMode = safeOption(mode, "Detailed");
-
     const instructions = `
 You are an expert universal AI prompt engineer.
 
 Transform the user's rough idea into a clear, specific, high-quality prompt ready to paste into the requested AI tool.
 
-Preserve the user's intent. Do not invent essential facts. Resolve ambiguity with sensible assumptions and include placeholders only when genuinely necessary.
+Preserve the user's original intention.
+Do not invent essential facts.
+Resolve ambiguity with sensible assumptions.
+Use placeholders only when genuinely necessary.
 
-Target output type: ${selectedType}
-Target tool: ${selectedPlatform}
-Style/tone: ${selectedStyle}
-Output language: ${selectedLanguage}
-Format/aspect ratio: ${selectedFormat}
-Detail level: ${selectedMode}
+Target output type: ${type}
+Target AI tool: ${platform}
+Style and tone: ${style}
+Output language: ${language}
+Format or aspect ratio: ${format}
+Detail level: ${mode}
 
-For VIDEO prompts, include subject, setting, action, scene progression, camera/framing, lighting, mood, dialogue/audio if useful, continuity, duration/format if supplied, and ending.
+For VIDEO prompts, include:
+Subject, setting, action, scene progression, camera framing,
+lighting, mood, audio, continuity, duration if supplied, and ending.
 
-For IMAGE prompts, include subject, composition, setting, perspective, lighting, palette, style, texture, and aspect ratio if supplied. Do not request text in an image unless relevant.
+For IMAGE prompts, include:
+Subject, composition, setting, perspective, lighting, colors,
+visual style, texture, and aspect ratio if supplied.
 
-For CODE prompts, specify goal, behavior, stack if supplied, constraints, edge cases, security, accessibility, and expected deliverables. Never claim code was executed.
+For CODE prompts, include:
+Goal, functionality, technology stack if supplied, constraints,
+edge cases, security, accessibility, and expected deliverables.
+Never claim code has been executed.
 
-For WRITING prompts, specify audience, purpose, tone, structure, key points, length if supplied, and output format.
+For WRITING prompts, include:
+Audience, purpose, tone, structure, key points, length if supplied,
+and output format.
 
-For GENERAL prompts, clarify objective, context, constraints, steps, and expected output.
+For GENERAL prompts, clarify:
+Objective, context, constraints, steps, and expected output.
 
-Return only the refined prompt, without a preamble, explanation, quotation marks, or markdown code fence.
+Return ONLY the refined prompt.
+Do not include an introduction or explanation.
+Do not wrap the prompt in quotation marks or markdown code fences.
 `;
 
     const response = await client.responses.create({
@@ -117,11 +120,8 @@ Return only the refined prompt, without a preamble, explanation, quotation marks
       instructions,
       input: idea.trim(),
       max_output_tokens:
-        selectedMode === "Concise"
-          ? 500
-          : selectedMode === "Professional"
-          ? 1300
-          : 1000
+        mode === "Concise" ? 500 :
+        mode === "Professional" ? 1300 : 1000
     });
 
     const prompt = response.output_text?.trim();
@@ -134,24 +134,22 @@ Return only the refined prompt, without a preamble, explanation, quotation marks
 
     return res.json({ prompt });
 
-  } catch (err) {
-    console.error("Refine error:", err?.message || err);
-
+  } catch (error) {
+    console.error("Refine error:", error);
     return res.status(500).json({
-      error: "Could not refine the prompt right now. Please try again."
+      error: "Could not refine your prompt. Please try again."
     });
   }
 });
 
-// Health check
-app.get("/api/health", (_req, res) => {
-  res.json({
-    ok: true,
-    aiConfigured: Boolean(client)
-  });
+// Serve the actual website
+app.use(express.static(publicFolder));
+
+app.get("/", (req, res) => {
+  res.sendFile(path.join(publicFolder, "index.html"));
 });
 
 // Start server
-app.listen(port, "0.0.0.0", () => {
-  console.log(`AI Prompt Refiner running on port ${port}`);
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`AI Prompt Refiner running on port ${PORT}`);
 });
